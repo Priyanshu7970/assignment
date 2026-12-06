@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>L2-05 Streaming Chat</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0d1017;
+      color: #e6edf3;
+      max-width: 780px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+    }
+    .header { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+    .controls { display: flex; gap: 0.5rem; margin: 1rem 0; flex-wrap: wrap; align-items: center; }
+    input, button {
+      padding: 0.58rem 0.78rem;
+      border-radius: 8px;
+      border: 1px solid #2b3240;
+      background: #161b26;
+      color: #e6edf3;
+      font-size: 0.95rem;
+    }
+    button {
+      background: #2563eb;
+      border-color: #2563eb;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.secondary { background: #222938; border-color: #364155; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    #chatBox {
+      background: #121722;
+      border: 1px solid #262e3d;
+      border-radius: 10px;
+      padding: 1rem;
+      min-height: 350px;
+      max-height: 520px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+    .bubble {
+      padding: 0.7rem 0.9rem;
+      border-radius: 8px;
+      max-width: 85%;
+      white-space: pre-wrap;
+      line-height: 1.45;
+    }
+    .user { background: #1d4ed8; align-self: flex-end; }
+    .assistant { background: #1c2333; align-self: flex-start; border: 1px solid #2b3548; }
+    .meta { font-size: 0.75rem; color: #94a3b8; margin-top: 0.35rem; }
+    .composer { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
+    .composer input { flex: 1; }
+    label.toggle { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.9rem; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h2>L2-05 Streaming AI Chat</h2>
+    <span id="healthBadge" class="meta">Checking /health...</span>
+  </div>
+
+  <div class="controls">
+    <input id="sessionId" type="text" value="l2-05-session" placeholder="Session ID" style="width: 180px;" />
+    <label class="toggle">
+      <input id="streamToggle" type="checkbox" checked />
+      Stream tokens
+    </label>
+    <button class="secondary" onclick="clearSession()">Clear Session</button>
+  </div>
+
+  <div id="chatBox"></div>
+
+  <div class="composer">
+    <input id="messageInput" type="text" placeholder="Type a prompt and press Enter..." autocomplete="off" />
+    <button id="sendBtn" onclick="sendMessage()">Send</button>
+  </div>
+
+  <script>
+    function addBubble(role, text = "", meta = "") {
+      const box = document.getElementById("chatBox");
+      const el = document.createElement("div");
+      el.className = `bubble ${role}`;
+      const bodyEl = document.createElement("div");
+      bodyEl.textContent = text;
+      el.appendChild(bodyEl);
+
+      const metaEl = document.createElement("div");
+      metaEl.className = "meta";
+      metaEl.textContent = meta;
+      el.appendChild(metaEl);
+
+      box.appendChild(el);
+      box.scrollTop = box.scrollHeight;
+      return { bodyEl, metaEl, el };
+    }
+
+    async function checkHealth() {
+      const badge = document.getElementById("healthBadge");
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        badge.textContent = res.ok
+          ? `API: ${data.status} | Key set: ${data.llm_configured}`
+          : "API: degraded";
+      } catch {
+        badge.textContent = "API: unreachable";
+      }
+    }
+
+    async function sendMessage() {
+      const input = document.getElementById("messageInput");
+      const btn = document.getElementById("sendBtn");
+      const useStream = document.getElementById("streamToggle").checked;
+      const text = input.value.trim();
+      if (!text) return;
+
+      const sessionId = document.getElementById("sessionId").value.trim() || "l2-05-session";
+      addBubble("user", text);
+      input.value = "";
+      btn.disabled = true;
+      btn.textContent = useStream ? "Streaming..." : "Sending...";
+
+      try {
+        if (!useStream) {
+          const res = await fetch("/chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ session_id: sessionId, message: text }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          addBubble("assistant", data.reply, `Turns: ${data.turns} | ${data.latency_ms} ms`);
+          return;
+        }
+
+        const assistant = addBubble("assistant", "", "Streaming...");
+        const res = await fetch("/chat/stream", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session_id: sessionId, message: text }),
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || `HTTP ${res.status}`);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() || "";
+
+          for (const frame of frames) {
+            if (!frame.startsWith("data: ")) continue;
+            const event = JSON.parse(frame.slice(6));
+            if (event.type === "token") {
+              assistant.bodyEl.textContent += event.token;
+              document.getElementById("chatBox").scrollTop = document.getElementById("chatBox").scrollHeight;
+            } else if (event.type === "done") {
+              assistant.metaEl.textContent = `Session: ${event.session_id} | Turns: ${event.turns} | ${event.latency_ms} ms`;
+            } else if (event.type === "error") {
+              assistant.bodyEl.textContent += `\n[Error: ${event.error}]`;
+            }
+          }
+        }
+      } catch (err) {
+        addBubble("assistant", `Error: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Send";
+        input.focus();
+      }
+    }
+
+    async function clearSession() {
+      const sessionId = document.getElementById("sessionId").value.trim() || "l2-05-session";
+      await fetch(`/chat/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+      document.getElementById("chatBox").innerHTML = "";
+    }
+
+    document.getElementById("messageInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") sendMessage();
+    });
+    checkHealth();
+  </script>
+</body>
+</html>

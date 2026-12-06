@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>L3-07 Tool Agent Chat</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0d1017;
+      color: #e6edf3;
+      max-width: 780px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+    }
+    .header { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+    .controls { display: flex; gap: 0.5rem; margin: 1rem 0; flex-wrap: wrap; }
+    input, button {
+      padding: 0.58rem 0.78rem;
+      border-radius: 8px;
+      border: 1px solid #2b3240;
+      background: #161b26;
+      color: #e6edf3;
+      font-size: 0.95rem;
+    }
+    button {
+      background: #2563eb;
+      border-color: #2563eb;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.secondary { background: #222938; border-color: #364155; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    #chatBox {
+      background: #121722;
+      border: 1px solid #262e3d;
+      border-radius: 10px;
+      padding: 1rem;
+      min-height: 350px;
+      max-height: 520px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+    .bubble {
+      padding: 0.7rem 0.9rem;
+      border-radius: 8px;
+      max-width: 85%;
+      white-space: pre-wrap;
+      line-height: 1.45;
+    }
+    .user { background: #1d4ed8; align-self: flex-end; }
+    .assistant { background: #1c2333; align-self: flex-start; border: 1px solid #2b3548; }
+    .meta { font-size: 0.75rem; color: #94a3b8; margin-top: 0.35rem; }
+    .composer { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
+    .composer input { flex: 1; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h2>L3-07 Tool-Calling Agent Chat</h2>
+    <span id="healthBadge" class="meta">Checking /health...</span>
+  </div>
+
+  <div class="controls">
+    <input id="sessionId" type="text" value="l3-07-session" placeholder="Session ID" style="width: 180px;" />
+    <button class="secondary" onclick="clearSession()">Clear Session</button>
+  </div>
+
+  <div id="chatBox"></div>
+
+  <div class="composer">
+    <input id="messageInput" type="text" placeholder="Ask math, current time, or session stats..." autocomplete="off" />
+    <button id="sendBtn" onclick="sendMessage()">Send</button>
+  </div>
+
+  <script>
+    function addBubble(role, text, meta = "") {
+      const box = document.getElementById("chatBox");
+      const el = document.createElement("div");
+      el.className = `bubble ${role}`;
+      el.textContent = text;
+      if (meta) {
+        const m = document.createElement("div");
+        m.className = "meta";
+        m.textContent = meta;
+        el.appendChild(m);
+      }
+      box.appendChild(el);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function checkHealth() {
+      const badge = document.getElementById("healthBadge");
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        badge.textContent = res.ok
+          ? `API: ${data.status} | Key set: ${data.llm_configured}`
+          : "API: degraded";
+      } catch {
+        badge.textContent = "API: unreachable";
+      }
+    }
+
+    async function sendMessage() {
+      const input = document.getElementById("messageInput");
+      const btn = document.getElementById("sendBtn");
+      const text = input.value.trim();
+      if (!text) return;
+
+      const session_id = document.getElementById("sessionId").value.trim() || "l3-07-session";
+      addBubble("user", text);
+      input.value = "";
+      btn.disabled = true;
+
+      try {
+        const res = await fetch("/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session_id, message: text }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        const tools = data.tools_used?.length ? ` | Tools: ${data.tools_used.join(", ")}` : "";
+        addBubble("assistant", data.reply, `Turns: ${data.turns} | ${data.latency_ms} ms${tools}`);
+      } catch (err) {
+        addBubble("assistant", `Error: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+        input.focus();
+      }
+    }
+
+    async function clearSession() {
+      const session_id = document.getElementById("sessionId").value.trim() || "l3-07-session";
+      await fetch(`/chat/${encodeURIComponent(session_id)}`, { method: "DELETE" });
+      document.getElementById("chatBox").innerHTML = "";
+    }
+
+    document.getElementById("messageInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") sendMessage();
+    });
+    checkHealth();
+  </script>
+</body>
+</html>

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>L1-02 JS Chat</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0d1017; color: #e6edf3; max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
+    .row { display: flex; gap: 0.5rem; margin: 0.75rem 0; }
+    input, button { padding: 0.6rem 0.8rem; border-radius: 8px; border: 1px solid #2b3240; background: #161b26; color: #e6edf3; }
+    button { background: #2563eb; border-color: #2563eb; cursor: pointer; font-weight: 600; }
+    #chatBox { background: #121722; border: 1px solid #262e3d; border-radius: 10px; padding: 1rem; min-height: 320px; display: flex; flex-direction: column; gap: 0.6rem; }
+    .msg { padding: 0.65rem 0.85rem; border-radius: 8px; max-width: 82%; white-space: pre-wrap; }
+    .user { background: #1d4ed8; align-self: flex-end; }
+    .assistant { background: #1c2333; align-self: flex-start; }
+    .meta { font-size: 0.75rem; color: #94a3b8; margin-top: 0.3rem; }
+  </style>
+</head>
+<body>
+  <h2>L1-02 Multi-Turn Chat </h2>
+  <div class="row">
+    <input id="sessionId" value="s-102" />
+    <button onclick="clearChat()">Clear Session</button>
+  </div>
+  <div id="chatBox"></div>
+  <div class="row">
+    <input id="msgInput" style="flex:1" placeholder="Type message..." onkeydown="if(event.key==='Enter')send()" />
+    <button onclick="send()">Send</button>
+  </div>
+  <script>
+    function add(role, text, meta = "") {
+      const box = document.getElementById("chatBox");
+      const d = document.createElement("div");
+      d.className = `msg ${role}`;
+      d.textContent = text;
+      if (meta) {
+        const m = document.createElement("div");
+        m.className = "meta";
+        m.textContent = meta;
+        d.appendChild(m);
+      }
+      box.appendChild(d);
+    }
+    async function send() {
+      const input = document.getElementById("msgInput");
+      const text = input.value.trim();
+      if (!text) return;
+      const session_id = document.getElementById("sessionId").value.trim() || "s-102";
+      add("user", text);
+      input.value = "";
+      const res = await fetch("/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id, message: text }),
+      });
+      const data = await res.json();
+      add("assistant", data.reply || data.error, data.turns ? `Turns: ${data.turns} | ${data.latency_ms} ms` : "");
+    }
+    async function clearChat() {
+      const session_id = document.getElementById("sessionId").value.trim() || "s-102";
+      await fetch(`/chat/${encodeURIComponent(session_id)}`, { method: "DELETE" });
+      document.getElementById("chatBox").innerHTML = "";
+    }
+  </script>
+</body>
+</html>
